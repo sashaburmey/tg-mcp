@@ -14,7 +14,7 @@ impl ChatRef {
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if text.is_empty() {
-            return Err("вкажіть чат: id, @username, me або назву".into());
+            return Err("specify a chat: id, @username, me or title".into());
         }
         if text.eq_ignore_ascii_case("me") {
             return Ok(Self::Me);
@@ -33,7 +33,7 @@ impl ChatRef {
                 Ok(Self::Username(name.into()))
             } else {
                 Err(format!(
-                    "«{text}» не схоже на @username; вкажіть id або назву чату з list_chats"
+                    "\"{text}\" does not look like a @username; use the chat's id or title from list_chats"
                 ))
             };
         }
@@ -51,9 +51,7 @@ pub enum Edge {
 pub fn parse_time(text: &str, tz: &TimeZone, edge: Edge) -> Result<Timestamp, String> {
     let text = text.trim();
     let bad = || {
-        format!(
-            "не розумію дату «{text}»: потрібен формат 2026-12-22 або 2026-12-22T14:30:00+02:00"
-        )
+        format!("cannot parse date \"{text}\": expected 2026-12-22 or 2026-12-22T14:30:00+02:00")
     };
     if let Ok(time) = text.parse::<Timestamp>() {
         return Ok(time);
@@ -87,7 +85,7 @@ pub fn pick_by_title(chats: &[(i64, String)], wanted: &str) -> Result<i64, Strin
         found = find(&|title| title.contains(&wanted));
     }
     match found.as_slice() {
-        [] => Err(format!("чату «{wanted}» не знайдено; подивіться точну назву в list_chats")),
+        [] => Err(format!("chat \"{wanted}\" not found; look up the exact title in list_chats")),
         [(id, _)] => Ok(*id),
         many => {
             let mut list: Vec<String> = many
@@ -96,10 +94,10 @@ pub fn pick_by_title(chats: &[(i64, String)], wanted: &str) -> Result<i64, Strin
                 .map(|(id, title)| format!("{id}: {}", crate::format::one_line(title)))
                 .collect();
             if many.len() > list.len() {
-                list.push(format!("…і ще {}", many.len() - list.len()));
+                list.push(format!("…and {} more", many.len() - list.len()));
             }
             let list = crate::format::wrap(&(list.join("\n") + "\n"), &crate::format::random_tag());
-            Err(format!("назва підходить кільком чатам, вкажіть id. {list}"))
+            Err(format!("several chats match this title, specify the id. {list}"))
         }
     }
 }

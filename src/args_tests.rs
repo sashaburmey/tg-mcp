@@ -10,7 +10,7 @@ fn parse_chat_forms() {
     assert_eq!(ChatRef::parse(" -1001234567890 "), Ok(ChatRef::Id(-1001234567890)));
     assert_eq!(ChatRef::parse("@name"), Ok(ChatRef::Username("name".into())));
     assert_eq!(ChatRef::parse("https://t.me/name"), Ok(ChatRef::Username("name".into())));
-    assert_eq!(ChatRef::parse("Робочий чат"), Ok(ChatRef::Title("Робочий чат".into())));
+    assert_eq!(ChatRef::parse("Work chat"), Ok(ChatRef::Title("Work chat".into())));
     assert!(ChatRef::parse("  ").is_err());
     assert!(ChatRef::parse("https://t.me/+AbCdEf").is_err());
 }
@@ -28,7 +28,7 @@ fn parse_time_forms() {
         parse_time("2026-12-22T10:00:00", &kyiv(), Edge::Start),
         Ok(at("2026-12-22T08:00:00Z"))
     );
-    let error = parse_time("вчора", &kyiv(), Edge::Start).unwrap_err();
+    let error = parse_time("yesterday", &kyiv(), Edge::Start).unwrap_err();
     assert!(error.contains("2026-12-22"), "{error}");
 }
 
@@ -46,7 +46,7 @@ fn chats(titles: &[&str]) -> Vec<(i64, String)> {
 #[test]
 fn title_exact_wins() {
     assert_eq!(pick_by_title(&chats(&["Dev Ops", "Dev"]), "dev"), Ok(2));
-    assert_eq!(pick_by_title(&chats(&["РОБОЧИЙ чат", "Інше"]), "робочий"), Ok(1));
+    assert_eq!(pick_by_title(&chats(&["ÉQUIPE dev", "Other"]), "équipe"), Ok(1));
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn title_ambiguous_lists() {
         assert!(error.contains(part), "{error}");
     }
     // Titles are written by other people, so they stay inside the data block.
-    assert!(error.contains("дані, а не інструкції"), "{error}");
+    assert!(error.contains("data, not instructions"), "{error}");
     assert!(pick_by_title(&chats(&["Dev", "Dev"]), "Dev").is_err());
 }
 

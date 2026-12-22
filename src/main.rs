@@ -8,10 +8,10 @@ mod telegram;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "tg-mcp: читання Telegram через MCP
+const USAGE: &str = "tg-mcp: read Telegram over MCP
 
-  tg-mcp          MCP-сервер по stdio (запускає Claude)
-  tg-mcp login    вхід у Telegram, один раз у терміналі";
+  tg-mcp          MCP server over stdio (started by Claude)
+  tg-mcp login    log in to Telegram, once, in a terminal";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {

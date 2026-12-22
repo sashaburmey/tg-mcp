@@ -27,17 +27,16 @@ pub fn load(paths: &Paths) -> Result<MemorySession> {
     let text = match fs::read(&paths.session) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("вхід у Telegram не виконано: запустіть у терміналі `tg-mcp login`")
+            bail!("not logged in to Telegram: run `tg-mcp login` in a terminal")
         }
         Err(e) => {
-            return Err(e)
-                .with_context(|| format!("не вдалося прочитати {}", paths.session.display()));
+            return Err(e).with_context(|| format!("could not read {}", paths.session.display()));
         }
     };
     let stored: StoredAuth = serde_json::from_slice(&text)
         .ok()
         .filter(|s: &StoredAuth| s.version == VERSION)
-        .context("файл сесії пошкоджений: запустіть у терміналі `tg-mcp login`")?;
+        .context("the session file is corrupt: run `tg-mcp login` in a terminal")?;
 
     let mut data = SessionData { home_dc: stored.home_dc, ..Default::default() };
     data.dc_options.extend(stored.dc_options.into_iter().map(|dc| (dc.id, dc)));
@@ -59,7 +58,7 @@ pub fn save_login(session: &MemorySession, paths: &Paths) -> Result<()> {
     save_auth(session, &paths.session)?;
     match fs::remove_file(&paths.peers) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(e).with_context(|| format!("не вдалося видалити {}", paths.peers.display()))
+            Err(e).with_context(|| format!("could not delete {}", paths.peers.display()))
         }
         _ => Ok(()),
     }
@@ -79,14 +78,14 @@ pub fn create_private_dir(dir: &Path) -> Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .with_context(|| format!("не вдалося створити {}", dir.display()))
+        .with_context(|| format!("could not create {}", dir.display()))
 }
 
 /// Atomic replace through a fresh 0600 file, so readers never see a partial or public one.
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = path.parent().context("шлях без папки")?;
+    let dir = path.parent().context("path has no directory")?;
     create_private_dir(dir)?;
-    let name = path.file_name().context("шлях без імені")?.to_string_lossy();
+    let name = path.file_name().context("path has no file name")?.to_string_lossy();
     let tmp = dir.join(format!(".{name}.{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     let write = || -> std::io::Result<()> {
@@ -98,7 +97,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     };
     write().map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        anyhow::Error::new(e).context(format!("не вдалося записати {}", path.display()))
+        anyhow::Error::new(e).context(format!("could not write {}", path.display()))
     })
 }
 

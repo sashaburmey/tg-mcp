@@ -2,8 +2,6 @@
 
 Lets Claude read your Telegram: chats, messages, search and attachments. It never sends or deletes anything, and never marks messages as read.
 
-The server's own messages (tool descriptions, errors, login prompts) are in Ukrainian.
-
 ## Installation
 
 1. **Build it:**

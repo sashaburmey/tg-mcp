@@ -70,14 +70,13 @@ fn expired_media_is_labelled() {
 
 #[test]
 fn truncated_chat_list_says_so() {
-    let chat =
-        |id| Chat { id, kind: "група", title: format!("c{id}"), unread: 1, read_up_to: 0 };
+    let chat = |id| Chat { id, kind: "group", title: format!("c{id}"), unread: 1, read_up_to: 0 };
     let out = render_chats(vec![chat(1), chat(2), chat(3)], 2);
     assert!(
-        out.contains("c2") && !out.contains("| c3 |") && out.contains("Показано перші 2"),
+        out.contains("c2") && !out.contains("| c3 |") && out.contains("Showing the first 2"),
         "{out}"
     );
-    assert!(!render_chats(vec![chat(1), chat(2)], 2).contains("Показано"));
+    assert!(!render_chats(vec![chat(1), chat(2)], 2).contains("Showing"));
 }
 
 #[test]
@@ -132,7 +131,7 @@ async fn library_panic_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let telegram = Telegram::new(crate::session::tests::ready(dir.path()));
     let result = telegram.run(QUERY_TIMEOUT, |_| async { panic!("boom") }).await;
-    assert!(result.unwrap_err().contains("внутрішня помилка"));
+    assert!(result.unwrap_err().contains("internal error"));
 }
 
 fn empty_document() -> tl::types::MessageMediaDocument {
@@ -154,7 +153,7 @@ fn empty_document() -> tl::types::MessageMediaDocument {
 /// take over the user's account.
 #[test]
 fn login_codes_are_hidden() {
-    let code = "Код для входу: 12345";
+    let code = "Login code: 12345";
     let shown = |peer, sender| visible_text(is_service(peer, sender), code);
     assert!(!shown(777000, Some(777000)).contains("12345"));
     assert!(!shown(777000, None).contains("12345"));
@@ -168,7 +167,7 @@ fn search_does_not_reveal_hidden_hits() {
     let hit = |id| Msg {
         id,
         chat: None,
-        sender: Some("Оля".into()),
+        sender: Some("Olia".into()),
         time: Timestamp::UNIX_EPOCH,
         reply_to: None,
         text: "12".into(),

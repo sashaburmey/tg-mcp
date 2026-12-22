@@ -87,12 +87,12 @@ fn starts_without_config() {
 #[test]
 fn bad_arguments_are_tool_errors() {
     let mut server = Server::start();
-    let error = server.tool_error("read_messages", json!({"chat": "me", "since": "вчора"}));
+    let error = server.tool_error("read_messages", json!({"chat": "me", "since": "yesterday"}));
     assert!(error.contains("2026-12-22"), "{error}");
     let error = server.tool_error("read_messages", json!({"chat": " "}));
-    assert!(error.contains("вкажіть чат"), "{error}");
+    assert!(error.contains("specify a chat"), "{error}");
     let error = server.tool_error("search_messages", json!({"query": "  "}));
-    assert!(error.contains("запит"), "{error}");
+    assert!(error.contains("query"), "{error}");
     let tools = server.request("tools/list", json!({}));
     assert!(tools["result"]["tools"].is_array(), "{tools}");
 }
@@ -102,7 +102,7 @@ fn login_needs_terminal() {
     let home = tempfile::tempdir().unwrap();
     let out = command(home.path()).arg("login").stdin(Stdio::null()).output().unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("терміналі"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("terminal"));
     assert!(out.stdout.is_empty());
 }
 
