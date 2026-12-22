@@ -20,6 +20,7 @@ pub struct Msg {
     pub media: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Chat {
     pub id: i64,
     pub kind: &'static str,

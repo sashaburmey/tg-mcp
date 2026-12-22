@@ -181,15 +181,47 @@ fn search_does_not_reveal_hidden_hits() {
             if hits.is_full() {
                 break;
             }
-            id += i32::from(peer != TELEGRAM_ID);
+            id += i32::from(peer != SERVICE_IDS[0]);
             hits.offer(is_service(peer, None), true, || hit(id));
         }
         (hits.found.iter().map(|m| m.id).collect::<Vec<_>>(), hits.is_cut())
     };
-    let service = TELEGRAM_ID;
+    let service = SERVICE_IDS[0];
     assert_eq!(run(5, 9, &[service]), run(5, 9, &[]));
     assert_eq!(run(2, 9, &[service, 1, service, 1, 1]), run(2, 9, &[1, 1, 1]));
     assert_eq!(run(5, 2, &[service, 1, 1, 1]), run(5, 2, &[1, 1, 1]));
-    assert!(is_service(-100123, Some(TELEGRAM_ID)));
+    assert!(is_service(-100123, Some(SERVICE_IDS[0])));
     assert!(!is_service(-100123, Some(5)));
+}
+
+/// Every name lookup used to walk all chats, so a few in a row hit Telegram's rate limit.
+#[tokio::test(flavor = "current_thread")]
+async fn parallel_lookups_share_one_walk() {
+    let walks = std::cell::Cell::new(0);
+    let walk = || async {
+        walks.set(walks.get() + 1);
+        tokio::task::yield_now().await;
+        Ok::<_, String>(walks.get())
+    };
+    let shared = Shared::default();
+    let minute = Duration::from_secs(60);
+    let (a, b, c) =
+        tokio::join!(shared.get(minute, walk), shared.get(minute, walk), shared.get(minute, walk));
+    assert_eq!((*a.unwrap(), *b.unwrap(), *c.unwrap()), (1, 1, 1));
+    assert_eq!(*shared.get(Duration::ZERO, walk).await.unwrap(), 2, "an old list is reread");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_walk_is_not_kept() {
+    let shared = Shared::default();
+    let minute = Duration::from_secs(60);
+    assert!(shared.get(minute, || async { Err::<i32, _>("flood") }).await.is_err());
+    assert_eq!(*shared.get(minute, || async { Ok::<_, &str>(7) }).await.unwrap(), 7);
+}
+
+/// The "Verification Codes" bot delivers codes for signing in to other services.
+#[test]
+fn codes_of_other_services_are_hidden() {
+    assert!(is_service(489000, None));
+    assert!(is_service(-100123, Some(489000)));
 }

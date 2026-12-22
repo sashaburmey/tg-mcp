@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use grammers_client::Client;
 use grammers_client::media::Media;
@@ -31,6 +31,8 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
+/// How long the full chat list is reused. Short, because it also carries unread counts.
+const CHATS_TTL: Duration = Duration::from_secs(30);
 /// Global search has no server-side date filter here, so this bounds the client-side one.
 const GLOBAL_SCAN: usize = 300;
 
@@ -126,8 +128,37 @@ struct Link {
     client: Client,
     session: Arc<MemorySession>,
     paths: Paths,
+    chats: Arc<Shared<Vec<Chat>>>,
     /// Tells this connection from the one that replaced it.
     generation: u64,
+}
+
+/// A value that is slow to get. Parallel requests wait for one fetch instead of repeating it.
+struct Shared<T>(tokio::sync::Mutex<Option<(Instant, Arc<T>)>>);
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Self(tokio::sync::Mutex::new(None))
+    }
+}
+
+impl<T> Shared<T> {
+    async fn get<E, Fut>(&self, ttl: Duration, fetch: impl FnOnce() -> Fut) -> Result<Arc<T>, E>
+    where
+        Fut: Future<Output = Result<T, E>>,
+    {
+        let mut slot = self.0.lock().await;
+        if let Some((at, value)) = &*slot
+            && at.elapsed() < ttl
+        {
+            return Ok(value.clone());
+        }
+        // Frees the old value first, and keeps nothing if the fetch fails.
+        *slot = None;
+        let value = Arc::new(fetch().await?);
+        *slot = Some((Instant::now(), value.clone()));
+        Ok(value)
+    }
 }
 
 struct Conn {
@@ -196,7 +227,7 @@ pub fn connection_params() -> ConnectionParams {
         app_version: env!("CARGO_PKG_VERSION").into(),
         retry_policy: Box::new(AutoSleep {
             tries: NonZeroU32::new(2).unwrap(),
-            threshold: Duration::from_secs(10),
+            threshold: Duration::from_secs(30),
             io_errors_as_flood_of: Some(Duration::from_secs(1)),
         }),
         ..Default::default()
@@ -220,11 +251,14 @@ impl Telegram {
         self.run(QUERY_TIMEOUT, move |link| {
             let query = query.as_deref().unwrap_or_default().trim().to_lowercase();
             async move {
-                let chats = link
-                    .dialogs(limit + 1, |c| {
+                let chats = if query.is_empty() && !unread_only {
+                    link.recent_chats(limit + 1).await?
+                } else {
+                    let fits = |c: &&Chat| {
                         (!unread_only || c.unread > 0) && c.title.to_lowercase().contains(&query)
-                    })
-                    .await?;
+                    };
+                    link.all_chats().await?.iter().filter(fits).take(limit + 1).cloned().collect()
+                };
                 Ok(render_chats(chats, limit))
             }
         })
@@ -318,7 +352,13 @@ impl Telegram {
             SenderPool::with_configuration(session.clone(), config.api_id, connection_params());
         state.generation += 1;
         let generation = state.generation;
-        let link = Link { client: Client::new(handle), session, paths: paths.clone(), generation };
+        let link = Link {
+            client: Client::new(handle),
+            session,
+            paths: paths.clone(),
+            chats: Arc::default(),
+            generation,
+        };
         state.conn = Some(Conn {
             link: link.clone(),
             runner: tokio::spawn(runner.run()),
@@ -341,8 +381,12 @@ async fn reap(inner: std::sync::Weak<Inner>) {
 }
 
 impl Link {
-    /// Walks chats from the most recent one and returns up to `limit` that match.
-    async fn dialogs(&self, limit: usize, test: impl Fn(&Chat) -> bool) -> Result<Vec<Chat>, Fail> {
+    async fn all_chats(&self) -> Result<Arc<Vec<Chat>>, Fail> {
+        self.chats.get(CHATS_TTL, || self.recent_chats(usize::MAX)).await
+    }
+
+    /// Walks chats from the most recent one.
+    async fn recent_chats(&self, limit: usize) -> Result<Vec<Chat>, Fail> {
         let mut found = Vec::new();
         let mut seen: Vec<PeerInfo> = Vec::new();
         let mut dialogs = self.client.iter_dialogs();
@@ -351,16 +395,13 @@ impl Link {
         {
             let tl::enums::Dialog::Dialog(raw) = &dialog.raw else { continue };
             seen.push(PeerInfo::from(dialog.peer()));
-            let chat = Chat {
+            found.push(Chat {
                 id: dialog_id(dialog.peer_id()),
                 kind: kind(dialog.peer()),
                 title: title(dialog.peer()),
                 unread: raw.unread_count,
                 read_up_to: raw.read_inbox_max_id,
-            };
-            if test(&chat) {
-                found.push(chat);
-            }
+            });
         }
         self.remember(seen);
         Ok(found)
@@ -400,8 +441,8 @@ impl Link {
             },
             ChatRef::Id(id) => self.by_id(*id).await,
             ChatRef::Title(wanted) => {
-                let chats = self.dialogs(usize::MAX, |_| true).await?;
-                let titles: Vec<_> = chats.into_iter().map(|c| (c.id, c.title)).collect();
+                let chats = self.all_chats().await?;
+                let titles: Vec<_> = chats.iter().map(|c| (c.id, c.title.clone())).collect();
                 self.by_id(args::pick_by_title(&titles, wanted)?).await
             }
         }
@@ -420,7 +461,7 @@ impl Link {
         if let Some(found) = cached().await? {
             return Ok(found);
         }
-        self.dialogs(usize::MAX, |_| true).await?;
+        self.all_chats().await?;
         cached().await?.ok_or_else(unknown)
     }
 
@@ -676,18 +717,19 @@ fn to_msg(message: &Message, with_chat: bool) -> Msg {
     }
 }
 
-/// Telegram's own account, which sends login codes.
-const TELEGRAM_ID: i64 = 777_000;
+/// Telegram's own account, which sends login codes, and its "Verification Codes" bot, which
+/// delivers codes for other services.
+const SERVICE_IDS: [i64; 2] = [777_000, 489_000];
 
 fn is_service(peer: i64, sender: Option<i64>) -> bool {
-    peer == TELEGRAM_ID || sender == Some(TELEGRAM_ID)
+    SERVICE_IDS.contains(&peer) || sender.is_some_and(|id| SERVICE_IDS.contains(&id))
 }
 
 fn from_service(message: &Message) -> bool {
     is_service(dialog_id(message.peer_id()), message.sender_id().map(dialog_id))
 }
 
-/// Search results. Hits from Telegram's own account leave no trace, not even in the counts:
+/// Search results. Hits from the service accounts leave no trace, not even in the counts:
 /// knowing that a query matched is enough to guess a login code.
 struct Hits {
     found: Vec<Msg>,
