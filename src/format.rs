@@ -37,12 +37,11 @@ pub fn messages(msgs: &[Msg], tz: &TimeZone, tag: &str) -> String {
         let time = m.time.to_zoned(tz.clone());
         let _ = write!(body, "[{}] {}", m.id, time.strftime("%Y-%m-%d %H:%M"));
         if let Some(chat) = &m.chat {
-            let _ = write!(body, " «{}»", one_line(chat));
+            let _ = write!(body, " «{}»", name(chat));
         }
         match &m.sender {
-            // Names lose the arrow, so no contact can pose as the user.
-            Some(name) => {
-                let _ = write!(body, " {}", one_line(&name.replace('→', " ")));
+            Some(sender) => {
+                let _ = write!(body, " {}", name(sender));
             }
             None => body.push_str(" → я"),
         }
@@ -116,6 +115,22 @@ pub fn media_file_name(
 pub fn random_tag() -> String {
     let random = std::hash::RandomState::new().build_hasher().finish();
     format!("telegram_{random:016x}")
+}
+
+/// Names and titles lose the marks this format uses, so nobody can pose as the user.
+fn name(text: &str) -> String {
+    one_line(&text.replace(['→', '«', '»'], " "))
+}
+
+/// The type is declared by the sender, so anything but a plain `type/subtype` is not repeated.
+pub fn mime_type(mime: Option<&str>) -> &str {
+    let part = |s: &str| {
+        !s.is_empty()
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
+    };
+    mime.filter(|m| m.len() <= 100)
+        .filter(|m| m.split_once('/').is_some_and(|(kind, sub)| part(kind) && part(sub)))
+        .unwrap_or("невідомий")
 }
 
 pub fn one_line(text: &str) -> String {

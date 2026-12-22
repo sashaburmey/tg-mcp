@@ -146,3 +146,15 @@ fn empty_document() -> tl::types::MessageMediaDocument {
         ttl_seconds: None,
     }
 }
+
+/// Login codes arrive from Telegram's own account; showing them would let a prompt injection
+/// take over the user's account.
+#[test]
+fn login_codes_are_hidden() {
+    let code = "Код для входу: 12345";
+    let shown = |peer, sender| visible_text(peer, sender, code);
+    assert!(!shown(777000, Some(777000)).contains("12345"));
+    assert!(!shown(777000, None).contains("12345"));
+    assert!(!shown(-100123, Some(777000)).contains("12345"));
+    assert_eq!(shown(-100123, Some(5)), code);
+}
