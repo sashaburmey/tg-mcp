@@ -3,6 +3,7 @@ name = "tg-mcp"
 version = "0.1.0"
 edition = "2024"
 description = "Read-only Telegram MCP server for Claude"
+license = "MIT"
 publish = false
 
 [dependencies]

@@ -74,3 +74,7 @@ cargo test --release -- --ignored   # idle memory
 ```
 
 Methods that change anything in Telegram are banned in `clippy.toml`.
+
+## License
+
+[MIT](LICENSE)
