@@ -466,29 +466,33 @@ impl Link {
         since: Option<Timestamp>,
         limit: usize,
     ) -> Result<String, Fail> {
-        let mut found = Vec::new();
+        let mut hits = Hits::new(limit, GLOBAL_SCAN);
+        // No `limit` on the iterators: it would count hidden hits too, and so reveal them.
         if let Some(chat) = chat {
             let peer = self.resolve(&chat).await?;
-            let mut iter = self.client.search_messages(peer).query(&query).limit(limit);
+            if is_service(dialog_id(peer.id), None) {
+                return Err(Fail::Say("пошук у службовому чаті Telegram вимкнено".into()));
+            }
+            let mut iter = self.client.search_messages(peer).query(&query);
             if let Some(since) = since {
                 iter = iter.min_date(since - jiff::SignedDuration::from_secs(1));
             }
-            while let Some(message) = iter.next().await? {
-                found.push(to_msg(&message, false));
-            }
-        } else {
-            let scan = if since.is_some() { GLOBAL_SCAN } else { limit };
-            let mut iter = self.client.search_all_messages().query(&query).limit(scan);
-            while found.len() < limit
+            while !hits.is_full()
                 && let Some(message) = iter.next().await?
             {
-                if since.is_none_or(|since| message.date() >= since) {
-                    found.push(to_msg(&message, true));
-                }
+                hits.offer(from_service(&message), true, || to_msg(&message, false));
+            }
+        } else {
+            let mut iter = self.client.search_all_messages().query(&query);
+            while !hits.is_full()
+                && let Some(message) = iter.next().await?
+            {
+                let fits = since.is_none_or(|since| message.date() >= since);
+                hits.offer(from_service(&message), fits, || to_msg(&message, true));
             }
         }
-        let mut text = format::messages(&found, &TimeZone::system(), &format::random_tag());
-        if found.len() == limit {
+        let mut text = format::messages(&hits.found, &TimeZone::system(), &format::random_tag());
+        if hits.is_cut() {
             text += &format!("\nПоказано перші {limit}, може бути більше.");
         }
         Ok(text)
@@ -659,8 +663,7 @@ fn to_msg(message: &Message, with_chat: bool) -> Msg {
     let text = if message.text().is_empty() && message.action().is_some() {
         "(службове повідомлення)".into()
     } else {
-        let sender = message.sender_id().map(dialog_id);
-        visible_text(dialog_id(message.peer_id()), sender, message.text())
+        visible_text(from_service(message), message.text())
     };
     Msg {
         id: message.id(),
@@ -676,10 +679,51 @@ fn to_msg(message: &Message, with_chat: bool) -> Msg {
 /// Telegram's own account, which sends login codes.
 const TELEGRAM_ID: i64 = 777_000;
 
+fn is_service(peer: i64, sender: Option<i64>) -> bool {
+    peer == TELEGRAM_ID || sender == Some(TELEGRAM_ID)
+}
+
+fn from_service(message: &Message) -> bool {
+    is_service(dialog_id(message.peer_id()), message.sender_id().map(dialog_id))
+}
+
+/// Search results. Hits from Telegram's own account leave no trace, not even in the counts:
+/// knowing that a query matched is enough to guess a login code.
+struct Hits {
+    found: Vec<Msg>,
+    limit: usize,
+    /// How many more hits to look at, in case most are too old.
+    scan: usize,
+}
+
+impl Hits {
+    fn new(limit: usize, scan: usize) -> Self {
+        Self { found: Vec::new(), limit, scan }
+    }
+
+    fn is_cut(&self) -> bool {
+        self.found.len() == self.limit
+    }
+
+    fn is_full(&self) -> bool {
+        self.is_cut() || self.scan == 0
+    }
+
+    fn offer(&mut self, service: bool, fits: bool, msg: impl FnOnce() -> Msg) {
+        if service {
+            return;
+        }
+        self.scan -= 1;
+        if fits {
+            self.found.push(msg());
+        }
+    }
+}
+
 /// With a login code a prompt injection could take over the account, so none is ever shown.
 /// Codes come in several forms, hence the whole text is withheld.
-fn visible_text(peer: i64, sender: Option<i64>, text: &str) -> String {
-    if peer == TELEGRAM_ID || sender == Some(TELEGRAM_ID) {
+fn visible_text(service: bool, text: &str) -> String {
+    if service {
         "(приховано: службові повідомлення Telegram можуть містити коди входу)".into()
     } else {
         text.to_owned()
